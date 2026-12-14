@@ -16,18 +16,18 @@ class MainTest(unittest.TestCase):
         (root / "secrets").mkdir()
         (root / "state").mkdir()
         for name in ("imap_password", "claude_oauth_token", "google_tts_api_key",
-                     "telegram_bot_token"):
+                     "discord_bot_token"):
             (root / "secrets" / name).write_text("s3cret\n")
         self.state = root / "state"
         env = {"SECRETS_DIR": str(root / "secrets"), "STATE_DIR": str(self.state),
-               "IMAP_HOST": "imap.example.com", "IMAP_USER": "u", "TELEGRAM_CHAT_ID": "123",
+               "IMAP_HOST": "imap.example.com", "IMAP_USER": "u", "DISCORD_USER_ID": "123",
                "TZ": "Europe/Paris"}
         self.env = mock.patch.dict(os.environ, env)
         self.env.start()
         self.sent = []
         patches = [
-            mock.patch.object(app.telegram, "send_message", lambda c, t: self.sent.append(("text", t))),
-            mock.patch.object(app.telegram, "send_voice", lambda c, a, cap="": self.sent.append(("voice", cap))),
+            mock.patch.object(app.discord, "send_message", lambda c, t: self.sent.append(("text", t))),
+            mock.patch.object(app.discord, "send_voice", lambda c, a, cap="": self.sent.append(("voice", cap))),
             mock.patch.object(app.tts, "synthesize_all", lambda c, t: [b"ogg1", b"ogg2"]),
         ]
         for p in patches:
@@ -48,8 +48,10 @@ class MainTest(unittest.TestCase):
              mock.patch.object(app, "summarize", return_value=("Résumé.", {"model": "m",
                                "credential_expires_at": None, "duration_ms": 1})):
             self.assertEqual(app.main([]), 0)
-        self.assertEqual([k for k, _ in self.sent], ["voice", "voice", "text"])
-        self.assertIn("(1/2)", self.sent[0][1])
+        self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice", "text"])
+        self.assertIn("Briefing mails du", self.sent[0][1])
+        self.assertIn("(1/2)", self.sent[1][1])
+        self.assertEqual(self.sent[3][1], "Résumé.")
         state = json.loads((self.state / "state.json").read_text())
         self.assertEqual((state["uidvalidity"], state["last_uid"]), (42, 2))
         report = json.loads((self.state / "last_run.json").read_text())
@@ -87,8 +89,12 @@ class MainTest(unittest.TestCase):
     def test_missing_secret_is_config_error(self):
         os.remove(os.path.join(os.environ["SECRETS_DIR"], "claude_oauth_token"))
         self.assertEqual(app.main([]), 1)
-        # --test-telegram n'a pas besoin du jeton Claude
-        self.assertEqual(app.main(["--test-telegram"]), 0)
+        # --test-discord n'a pas besoin du jeton Claude
+        self.assertEqual(app.main(["--test-discord"]), 0)
+
+    def test_discord_destination_required(self):
+        del os.environ["DISCORD_USER_ID"]
+        self.assertEqual(app.main(["--test-discord"]), 1)
 
 
 if __name__ == "__main__":

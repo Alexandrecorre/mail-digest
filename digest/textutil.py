@@ -1,4 +1,4 @@
-"""Nettoyage du texte des mails et decoupage pour la synthese vocale / Telegram."""
+"""Nettoyage du texte des mails et decoupage pour la synthese vocale / Discord."""
 
 from __future__ import annotations
 
@@ -145,5 +145,5 @@ def split_by_bytes(text: str, max_bytes: int) -> list[str]:
 
 
 def split_by_chars(text: str, max_chars: int) -> list[str]:
-    """Morceaux d'au plus max_chars caracteres (limite Telegram : 4096)."""
+    """Morceaux d'au plus max_chars caracteres (Discord : 2000 par message)."""
     return _split_units(text, lambda s: len(s) <= max_chars)

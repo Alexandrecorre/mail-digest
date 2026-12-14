@@ -1,9 +1,9 @@
 """Synthese vocale Google Cloud Text-to-Speech (API REST, cle d'API restreinte a cette API).
 
-Sortie directe en OGG/Opus, le format des messages vocaux Telegram : pas de
+Sortie directe en OGG/Opus, le format des messages vocaux Discord : pas de
 conversion (ni ffmpeg) necessaire. L'API limite chaque requete a 5000 octets de
 texte : un resume plus long est decoupe et envoye en plusieurs messages vocaux,
-que Telegram enchaine a l'ecoute.
+qui s'enchainent dans la conversation.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 """Resume par Claude (abonnement Pro/Max) via Claude Code en mode non interactif.
 
 Choix de securite central : Claude ne recoit QUE du texte et ne dispose d'AUCUN
-outil. Toutes les connexions (IMAP, Google TTS, Telegram) sont faites par ce
+outil. Toutes les connexions (IMAP, Google TTS, Discord) sont faites par ce
 script Python, jamais par le modele. Un mail piege (injection de prompt) ne peut
 donc rien declencher : au pire il fausse le texte du resume, que l'on lit.
 
@@ -13,7 +13,7 @@ Garde-fous appliques a l'appel :
   --permission-mode dontAsk  toute demande d'outil serait refusee
   --no-session-persistence   rien n'est ecrit sur disque
   environnement minimal      seul le jeton Claude est transmis (pas les secrets
-                             IMAP/Google/Telegram), repertoire de travail vide
+                             IMAP/Google/Discord), repertoire de travail vide
 La reponse est ensuite verifiee : un seul tour, aucune demande de permission.
 """
 

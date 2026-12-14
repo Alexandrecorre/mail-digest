@@ -77,9 +77,10 @@ class Config:
     tts_language: str
     tts_voice: str
     tts_speaking_rate: float
-    # Telegram
-    telegram_bot_token: str
-    telegram_chat_id: str
+    # Discord (identite du bot Mayushii) : salon, ou a defaut message prive
+    discord_bot_token: str
+    discord_user_id: str
+    discord_channel_id: str
     send_text: bool
     send_when_empty: bool
     # Divers
@@ -87,16 +88,21 @@ class Config:
     timezone: str
 
 
-ALL_PARTS = ("imap", "claude", "tts", "telegram")
+ALL_PARTS = ("imap", "claude", "tts", "discord")
 
 
 def load_config(parts=ALL_PARTS) -> Config:
     """Charge la configuration ; seuls les secrets des parties demandees sont exiges."""
-    required_env = {"IMAP_HOST": "imap", "IMAP_USER": "imap", "TELEGRAM_CHAT_ID": "telegram"}
+    required_env = {"IMAP_HOST": "imap", "IMAP_USER": "imap"}
 
     def env(name):
         # Obligatoire seulement si la partie qui l'utilise est demandee.
         return _env(name, None if required_env[name] in parts else "")
+
+    discord_user_id = _env("DISCORD_USER_ID", "")
+    discord_channel_id = _env("DISCORD_CHANNEL_ID", "")
+    if "discord" in parts and not (discord_user_id or discord_channel_id):
+        raise ConfigError("DISCORD_CHANNEL_ID ou DISCORD_USER_ID requis")
 
     secrets_dir = Path(_env("SECRETS_DIR", "/run/secrets"))
     try:
@@ -122,8 +128,9 @@ def load_config(parts=ALL_PARTS) -> Config:
         tts_language=_env("TTS_LANGUAGE", "fr-FR"),
         tts_voice=_env("TTS_VOICE", "fr-FR-Chirp3-HD-Charon"),
         tts_speaking_rate=rate,
-        telegram_bot_token=_secret(secrets_dir, "telegram_bot_token", "telegram" in parts),
-        telegram_chat_id=env("TELEGRAM_CHAT_ID"),
+        discord_bot_token=_secret(secrets_dir, "discord_bot_token", "discord" in parts),
+        discord_user_id=discord_user_id,
+        discord_channel_id=discord_channel_id,
         send_text=_env_bool("DIGEST_SEND_TEXT", True),
         send_when_empty=_env_bool("DIGEST_SEND_WHEN_EMPTY", True),
         state_dir=Path(_env("STATE_DIR", "/state")),

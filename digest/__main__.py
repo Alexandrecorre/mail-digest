@@ -2,10 +2,10 @@
 
     python -m digest                 passage normal (lancé chaque matin)
     python -m digest --dry-run       lit les mails et affiche le résumé : ni voix, ni
-                                     Telegram, état inchangé
-    python -m digest --test-telegram envoie un message texte de test
+                                     Discord, état inchangé
+    python -m digest --test-discord  envoie un message texte de test
     python -m digest --test-voice "Bonjour"
-                                     synthèse + message vocal de test (sans mail ni Claude)
+                                     synthèse + message vocal Discord de test (sans mail ni Claude)
     python -m digest --list-voices   voix Google disponibles pour TTS_LANGUAGE
 
 Code de sortie : 0 si le briefing (ou l'absence de mail) a été envoyé, 1 sinon.
@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from . import telegram, tts
+from . import discord, tts
 from .config import ConfigError, load_config
 from .mail import fetch_new_mails
 from .summarize import french_date, summarize
@@ -61,7 +61,7 @@ def run(cfg, dry_run: bool) -> dict:
         if dry_run:
             print("(aucun nouveau mail)")
         elif cfg.send_when_empty:
-            telegram.send_message(cfg, f"☀️ Briefing du {french_date(now)} : aucun nouveau mail.")
+            discord.send_message(cfg, f"☀️ Briefing du {french_date(now)} : aucun nouveau mail.")
             log("message 'aucun mail' envoye")
     else:
         text, meta = summarize(cfg, fetched.mails, fetched.omitted, now, tz)
@@ -73,12 +73,14 @@ def run(cfg, dry_run: bool) -> dict:
             voices = tts.synthesize_all(cfg, text)
             total = len(fetched.mails) + fetched.omitted
             caption = f"☀️ Briefing mails du {french_date(now)} — {total} mail(s)"
+            # En-tete (visible dans la notification), puis la voix, puis le texte.
+            discord.send_message(cfg, caption)
             for i, audio in enumerate(voices, 1):
                 suffix = f" ({i}/{len(voices)})" if len(voices) > 1 else ""
-                telegram.send_voice(cfg, audio, caption + suffix)
+                discord.send_voice(cfg, audio, caption + suffix)
             log(f"{len(voices)} message(s) vocal(aux) envoye(s)")
             if cfg.send_text:
-                telegram.send_message(cfg, text)
+                discord.send_message(cfg, text)
 
     if not dry_run:
         # Les mails ne sont "consommes" qu'apres un envoi reussi : en cas d'echec,
@@ -92,21 +94,21 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mail-digest", description=__doc__.splitlines()[0])
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--dry-run", action="store_true")
-    group.add_argument("--test-telegram", action="store_true")
+    group.add_argument("--test-discord", action="store_true")
     group.add_argument("--test-voice", metavar="TEXTE")
     group.add_argument("--list-voices", action="store_true")
     args = parser.parse_args(argv)
 
     if args.dry_run:
         parts = ("imap", "claude")
-    elif args.test_telegram:
-        parts = ("telegram",)
+    elif args.test_discord:
+        parts = ("discord",)
     elif args.test_voice:
-        parts = ("tts", "telegram")
+        parts = ("tts", "discord")
     elif args.list_voices:
         parts = ("tts",)
     else:
-        parts = ("imap", "claude", "tts", "telegram")
+        parts = ("imap", "claude", "tts", "discord")
     try:
         cfg = load_config(parts)
     except ConfigError as exc:
@@ -114,13 +116,13 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        if args.test_telegram:
-            telegram.send_message(cfg, "✅ mail-digest : test d'envoi Telegram reussi.")
+        if args.test_discord:
+            discord.send_message(cfg, "✅ mail-digest : test d'envoi Discord réussi.")
             log("message de test envoye")
             return 0
         if args.test_voice:
             for audio in tts.synthesize_all(cfg, args.test_voice):
-                telegram.send_voice(cfg, audio, "🔊 mail-digest : test de voix")
+                discord.send_voice(cfg, audio, "🔊 mail-digest : test de voix")
             log("message vocal de test envoye")
             return 0
         if args.list_voices:
@@ -138,9 +140,9 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:  # message deja sans secret (cf http.py, mail.py)
         log(f"ECHEC : {type(exc).__name__}: {exc}")
         report, status = {"error": f"{type(exc).__name__}: {exc}"[:500]}, 0
-        if not args.dry_run and cfg.telegram_bot_token and "Telegram" not in str(exc):
+        if not args.dry_run and cfg.discord_bot_token and "Discord" not in str(exc):
             try:
-                telegram.send_message(cfg, "⚠️ Le briefing mails de ce matin a échoué. "
+                discord.send_message(cfg, "⚠️ Le briefing mails de ce matin a échoué. "
                                            "Les mails seront repris demain (détails dans "
                                            "journalctl -u mail-digest sur vps-outils).")
             except Exception as exc2:
