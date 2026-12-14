@@ -1,5 +1,5 @@
 # Briefing vocal des mails : Python (bibliotheque standard seulement) + Claude Code.
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 # Claude Code, binaire natif telecharge depuis la source officielle et verifie par
 # une empreinte EPINGLEE ICI (et non lue dans le manifeste du meme serveur).
