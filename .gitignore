@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+# Jamais de secrets ni d'etat dans le depot (ils vivent dans /opt/mail-digest sur vps-outils)
+secrets/
+state/
+*.env

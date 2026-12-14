@@ -1,0 +1,131 @@
+"""Configuration : reglages non secrets en variables d'environnement, secrets en fichiers.
+
+Les secrets sont lus dans SECRETS_DIR (/run/secrets, monte en lecture seule) et ne
+passent jamais par l'environnement : le sous-processus Claude ne recoit ainsi que
+son propre jeton (cf summarize.py).
+"""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+
+class ConfigError(Exception):
+    pass
+
+
+def _env(name: str, default: str | None = None) -> str:
+    value = os.environ.get(name, "").strip()
+    if value:
+        return value
+    if default is None:
+        raise ConfigError(f"variable d'environnement manquante : {name}")
+    return default
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = _env(name, str(default))
+    try:
+        return int(raw)
+    except ValueError as exc:
+        raise ConfigError(f"{name} doit etre un entier (recu {raw!r})") from exc
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    raw = _env(name, "true" if default else "false").lower()
+    if raw in ("1", "true", "yes", "oui", "on"):
+        return True
+    if raw in ("0", "false", "no", "non", "off"):
+        return False
+    raise ConfigError(f"{name} doit valoir true ou false (recu {raw!r})")
+
+
+def _secret(secrets_dir: Path, name: str, required: bool = True) -> str:
+    path = secrets_dir / name
+    try:
+        value = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        value = ""
+    if not value and required:
+        raise ConfigError(f"secret manquant ou vide : {path}")
+    return value
+
+
+@dataclass(frozen=True)
+class Config:
+    # Boite mail (IMAP, lecture seule)
+    imap_host: str
+    imap_port: int
+    imap_user: str
+    imap_password: str
+    imap_folder: str
+    # Selection des mails
+    max_mails: int
+    max_chars_per_mail: int
+    max_fetch_bytes: int
+    first_run_hours: int
+    # Claude (abonnement, via Claude Code en mode texte seul)
+    claude_bin: str
+    claude_model: str
+    claude_timeout: int
+    claude_oauth_token: str
+    summary_max_chars: int
+    # Google Text-to-Speech
+    tts_api_key: str
+    tts_language: str
+    tts_voice: str
+    tts_speaking_rate: float
+    # Telegram
+    telegram_bot_token: str
+    telegram_chat_id: str
+    send_text: bool
+    send_when_empty: bool
+    # Divers
+    state_dir: Path
+    timezone: str
+
+
+ALL_PARTS = ("imap", "claude", "tts", "telegram")
+
+
+def load_config(parts=ALL_PARTS) -> Config:
+    """Charge la configuration ; seuls les secrets des parties demandees sont exiges."""
+    required_env = {"IMAP_HOST": "imap", "IMAP_USER": "imap", "TELEGRAM_CHAT_ID": "telegram"}
+
+    def env(name):
+        # Obligatoire seulement si la partie qui l'utilise est demandee.
+        return _env(name, None if required_env[name] in parts else "")
+
+    secrets_dir = Path(_env("SECRETS_DIR", "/run/secrets"))
+    try:
+        rate = float(_env("TTS_SPEAKING_RATE", "1.0"))
+    except ValueError as exc:
+        raise ConfigError("TTS_SPEAKING_RATE doit etre un nombre") from exc
+    return Config(
+        imap_host=env("IMAP_HOST"),
+        imap_port=_env_int("IMAP_PORT", 993),
+        imap_user=env("IMAP_USER"),
+        imap_password=_secret(secrets_dir, "imap_password", "imap" in parts),
+        imap_folder=_env("IMAP_FOLDER", "INBOX"),
+        max_mails=_env_int("DIGEST_MAX_MAILS", 40),
+        max_chars_per_mail=_env_int("DIGEST_MAX_CHARS_PER_MAIL", 3000),
+        max_fetch_bytes=_env_int("DIGEST_MAX_FETCH_BYTES", 512 * 1024),
+        first_run_hours=_env_int("DIGEST_FIRST_RUN_HOURS", 24),
+        claude_bin=_env("CLAUDE_BIN", "claude"),
+        claude_model=_env("CLAUDE_MODEL", "sonnet"),
+        claude_timeout=_env_int("CLAUDE_TIMEOUT", 300),
+        claude_oauth_token=_secret(secrets_dir, "claude_oauth_token", "claude" in parts),
+        summary_max_chars=_env_int("DIGEST_SUMMARY_MAX_CHARS", 3500),
+        tts_api_key=_secret(secrets_dir, "google_tts_api_key", "tts" in parts),
+        tts_language=_env("TTS_LANGUAGE", "fr-FR"),
+        tts_voice=_env("TTS_VOICE", "fr-FR-Chirp3-HD-Charon"),
+        tts_speaking_rate=rate,
+        telegram_bot_token=_secret(secrets_dir, "telegram_bot_token", "telegram" in parts),
+        telegram_chat_id=env("TELEGRAM_CHAT_ID"),
+        send_text=_env_bool("DIGEST_SEND_TEXT", True),
+        send_when_empty=_env_bool("DIGEST_SEND_WHEN_EMPTY", True),
+        state_dir=Path(_env("STATE_DIR", "/state")),
+        timezone=_env("TZ", "Europe/Paris"),
+    )
