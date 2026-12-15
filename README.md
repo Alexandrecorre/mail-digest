@@ -3,9 +3,10 @@
 Chaque matin à 7 h (heure de Paris), un conteneur Docker sur **vps-outils** :
 
 1. lit **en lecture seule** les nouveaux mails d'une boîte dédiée (IMAP) ;
-2. les fait résumer par **Claude** via l'abonnement (Claude Code, jeton `claude setup-token`) ;
-3. convertit le résumé en voix avec **Google Cloud Text-to-Speech** (OGG/Opus) ;
-4. l'envoie en **message vocal Discord** (bot existant Mayushii, en message privé), suivi du texte.
+2. les fait trier et résumer par **Claude** via l'abonnement (Claude Code, jeton `claude setup-token`) ;
+3. convertit le résumé des **newsletters** en voix avec **Google Cloud Text-to-Speech** (OGG/Opus) ;
+4. envoie sur **Discord** (bot existant Mayushii, en message privé) le **message vocal des
+   newsletters**, puis un **récapitulatif écrit de tous les autres mails** (à faire, alertes, pour info).
 
 Déploiement, planification, supervision : rôle Ansible `mail-digest` du dépôt
 `infra-ansible` (voir la section « Exploitation » plus bas).
@@ -38,8 +39,8 @@ Garde-fous concrets :
 | Dépendances | bibliothèque standard Python uniquement ; binaire Claude Code épinglé par version **et** empreinte SHA-256 |
 
 Limite assumée : l'injection peut toujours influencer le *contenu* du résumé (ex. minimiser
-un mail). C'est pour cela que le texte complet est aussi envoyé sur Discord et que rien
-n'est jamais exécuté à partir du résumé.
+un mail). C'est pour cela que rien n'est jamais exécuté à partir du résumé et que les liens
+sont retirés du récapitulatif écrit.
 
 ## Fonctionnement
 
@@ -47,12 +48,16 @@ n'est jamais exécuté à partir du résumé.
   réussi du briefing. Si un matin échoue, ses mails sont repris le lendemain.
 - **Premier passage** (ou dossier recréé côté serveur) : les mails des dernières 24 h.
 - Au plus `DIGEST_MAX_MAILS` mails détaillés (les plus récents) ; les autres sont comptés.
+- Vocal : uniquement les éditions de newsletters, regroupées par thème. Aucune newsletter :
+  pas de vocal. Aucun autre mail : pas de récapitulatif écrit.
+- Réponse de Claude en deux parties séparées par un marqueur aléatoire ; format invalide = échec.
+- Envois en nombre (en-tête `List-Unsubscribe`) : lus jusqu'à `DIGEST_MAX_CHARS_PER_NEWSLETTER`.
 - Corps nettoyé : HTML → texte, liens réduits à leur domaine, citations et historique de
   conversation retirés, tronqué à `DIGEST_MAX_CHARS_PER_MAIL`.
 - Aucun nouveau mail : court message texte (sans appel à Claude), désactivable.
 - En cas d'échec : message Discord d'avertissement + code de sortie 1 (métriques/alertes).
 - Envoi Discord : en-tête, puis **vrai message vocal** (OGG/Opus + drapeau `IS_VOICE_MESSAGE`,
-  durée et forme d'onde calculées sans décoder l'audio), puis le texte. Si Discord refuse le
+  durée et forme d'onde calculées sans décoder l'audio), puis le récapitulatif écrit. Si Discord refuse le
   format vocal, repli sur une pièce jointe audio.
 - Résumé > ~4500 octets : découpé en plusieurs messages vocaux (limite de l'API Google).
 
@@ -78,9 +83,9 @@ Variables d'environnement :
 | `TTS_VOICE` / `TTS_LANGUAGE` / `TTS_SPEAKING_RATE` | `fr-FR-Chirp3-HD-Charon` / `fr-FR` / `1.0` | voix Google |
 | `DIGEST_MAX_MAILS` | 40 | mails détaillés au maximum |
 | `DIGEST_MAX_CHARS_PER_MAIL` | 3000 | caractères de corps transmis par mail |
-| `DIGEST_SUMMARY_MAX_CHARS` | 3500 | longueur visée du résumé (~3 min d'écoute) |
+| `DIGEST_MAX_CHARS_PER_NEWSLETTER` | 20000 | idem pour les envois en nombre (newsletters) |
+| `DIGEST_VOICE_MAX_CHARS` | 4000 | longueur maximale visée du vocal |
 | `DIGEST_FIRST_RUN_HOURS` | 24 | fenêtre du premier passage |
-| `DIGEST_SEND_TEXT` | `true` | envoyer aussi le texte après la voix |
 | `DIGEST_SEND_WHEN_EMPTY` | `true` | prévenir quand il n'y a aucun mail |
 | `CLAUDE_TIMEOUT` | 300 | secondes |
 | `TZ` | `Europe/Paris` | dates du briefing |
@@ -90,6 +95,7 @@ Variables d'environnement :
 ```bash
 python -m digest                    # passage normal
 python -m digest --dry-run          # lit les mails, affiche le résumé ; n'envoie rien, état inchangé
+python -m digest --preview          # essai complet sur Discord (mails depuis hier 0 h), état inchangé
 python -m digest --test-discord     # message texte de test
 python -m digest --test-voice "Bonjour"   # voix + Discord, sans mail ni Claude
 python -m digest --list-voices      # voix disponibles pour TTS_LANGUAGE

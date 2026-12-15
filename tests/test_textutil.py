@@ -1,7 +1,7 @@
 import unittest
 
 from digest.textutil import (clean_text, html_to_text, split_by_bytes, split_by_chars,
-                             strip_markdown, truncate)
+                             strip_links, strip_markdown, truncate)
 
 
 class TextUtilTest(unittest.TestCase):
@@ -46,6 +46,10 @@ class TextUtilTest(unittest.TestCase):
 
     def test_split_short_text_single_chunk(self):
         self.assertEqual(split_by_chars("Bonjour.", 4000), ["Bonjour."])
+
+    def test_strip_links(self):
+        out = strip_links("• **Banque** : [votre compte](https://evil.example/x) https://a.example/b")
+        self.assertEqual(out, "• **Banque** : votre compte [lien a.example]")
 
     def test_strip_markdown(self):
         out = strip_markdown("## Titre\n**Important** : `code` et *mot*\n* item")

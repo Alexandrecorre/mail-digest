@@ -41,6 +41,7 @@ class Mail:
     body: str
     attachments: list[str] = field(default_factory=list)
     truncated: bool = False
+    bulk: bool = False    # en-tete List-Unsubscribe : envoi en nombre (newsletter, pub...)
 
 
 @dataclass
@@ -67,7 +68,7 @@ def _content(part) -> str:
         return payload.decode("utf-8", errors="replace")
 
 
-def extract_body(msg: EmailMessage) -> str:
+def extract_body(msg: EmailMessage, bulk: bool = False) -> str:
     part = None
     try:
         part = msg.get_body(preferencelist=("plain", "html"))
@@ -78,11 +79,15 @@ def extract_body(msg: EmailMessage) -> str:
     text = _content(part)
     if part.get_content_type() == "text/html":
         text = html_to_text(text)
-    return clean_text(text)
+    return clean_text(text, keep_quotes=bulk)
 
 
-def parse_message(uid: int, raw: bytes, max_chars: int, truncated: bool = False) -> Mail:
+def parse_message(uid: int, raw: bytes, max_chars: int, truncated: bool = False,
+                  max_chars_bulk: int = 0) -> Mail:
     msg = email.message_from_bytes(raw, policy=policy.default)
+    bulk = bool(_header(msg, "List-Unsubscribe"))
+    if bulk:
+        max_chars = max(max_chars, max_chars_bulk)
     date = None
     try:
         date = parsedate_to_datetime(_header(msg, "Date"))
@@ -104,9 +109,10 @@ def parse_message(uid: int, raw: bytes, max_chars: int, truncated: bool = False)
         to=_header(msg, "To")[:200],
         subject=_header(msg, "Subject")[:300],
         date=date,
-        body=truncate(extract_body(msg), max_chars),
+        body=truncate(extract_body(msg, bulk), max_chars),
         attachments=attachments[:10],
         truncated=truncated,
+        bulk=bulk,
     )
 
 
@@ -124,7 +130,9 @@ def _imap_date(d: datetime) -> str:
     return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
 
 
-def fetch_new_mails(cfg, state: dict, now: datetime | None = None) -> FetchResult:
+def fetch_new_mails(cfg, state: dict, now: datetime | None = None,
+                    since: datetime | None = None) -> FetchResult:
+    """Mails arrives depuis le dernier passage (state), ou depuis `since` si l'etat est vide."""
     now = now or datetime.now(timezone.utc)
     ctx = ssl.create_default_context()
     try:
@@ -149,7 +157,7 @@ def fetch_new_mails(cfg, state: dict, now: datetime | None = None) -> FetchResul
         else:
             # Premier passage (ou dossier recree cote serveur) : fenetre glissante.
             last_uid = 0
-            cutoff = now - timedelta(hours=cfg.first_run_hours)
+            cutoff = since or now - timedelta(hours=cfg.first_run_hours)
             typ, data = imap.uid("SEARCH", None, "SINCE", _imap_date(cutoff))
         _check(typ, data, "SEARCH")
         uids = sorted({int(u) for u in (data[0] or b"").split() if int(u) > last_uid})
@@ -167,7 +175,8 @@ def fetch_new_mails(cfg, state: dict, now: datetime | None = None) -> FetchResul
             if raw is None:
                 continue
             mail = parse_message(uid, raw, cfg.max_chars_per_mail,
-                                 truncated=len(raw) >= cfg.max_fetch_bytes)
+                                 truncated=len(raw) >= cfg.max_fetch_bytes,
+                                 max_chars_bulk=cfg.max_chars_per_newsletter)
             if cutoff and mail.date and mail.date < cutoff:
                 continue  # SINCE n'a qu'une granularite au jour
             mails.append(mail)

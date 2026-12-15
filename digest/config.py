@@ -64,6 +64,7 @@ class Config:
     # Selection des mails
     max_mails: int
     max_chars_per_mail: int
+    max_chars_per_newsletter: int
     max_fetch_bytes: int
     first_run_hours: int
     # Claude (abonnement, via Claude Code en mode texte seul)
@@ -71,7 +72,7 @@ class Config:
     claude_model: str
     claude_timeout: int
     claude_oauth_token: str
-    summary_max_chars: int
+    voice_max_chars: int
     # Google Text-to-Speech
     tts_api_key: str
     tts_language: str
@@ -81,7 +82,6 @@ class Config:
     discord_bot_token: str
     discord_user_id: str
     discord_channel_id: str
-    send_text: bool
     send_when_empty: bool
     # Divers
     state_dir: Path
@@ -117,13 +117,14 @@ def load_config(parts=ALL_PARTS) -> Config:
         imap_folder=_env("IMAP_FOLDER", "INBOX"),
         max_mails=_env_int("DIGEST_MAX_MAILS", 40),
         max_chars_per_mail=_env_int("DIGEST_MAX_CHARS_PER_MAIL", 3000),
+        max_chars_per_newsletter=_env_int("DIGEST_MAX_CHARS_PER_NEWSLETTER", 20000),
         max_fetch_bytes=_env_int("DIGEST_MAX_FETCH_BYTES", 512 * 1024),
         first_run_hours=_env_int("DIGEST_FIRST_RUN_HOURS", 24),
         claude_bin=_env("CLAUDE_BIN", "claude"),
         claude_model=_env("CLAUDE_MODEL", "sonnet"),
         claude_timeout=_env_int("CLAUDE_TIMEOUT", 300),
         claude_oauth_token=_secret(secrets_dir, "claude_oauth_token", "claude" in parts),
-        summary_max_chars=_env_int("DIGEST_SUMMARY_MAX_CHARS", 3500),
+        voice_max_chars=_env_int("DIGEST_VOICE_MAX_CHARS", 4000),
         tts_api_key=_secret(secrets_dir, "google_tts_api_key", "tts" in parts),
         tts_language=_env("TTS_LANGUAGE", "fr-FR"),
         tts_voice=_env("TTS_VOICE", "fr-FR-Chirp3-HD-Charon"),
@@ -131,7 +132,6 @@ def load_config(parts=ALL_PARTS) -> Config:
         discord_bot_token=_secret(secrets_dir, "discord_bot_token", "discord" in parts),
         discord_user_id=discord_user_id,
         discord_channel_id=discord_channel_id,
-        send_text=_env_bool("DIGEST_SEND_TEXT", True),
         send_when_empty=_env_bool("DIGEST_SEND_WHEN_EMPTY", True),
         state_dir=Path(_env("STATE_DIR", "/state")),
         timezone=_env("TZ", "Europe/Paris"),

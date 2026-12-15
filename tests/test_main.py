@@ -7,6 +7,7 @@ from unittest import mock
 
 from digest import __main__ as app
 from digest.mail import FetchResult, Mail
+from digest.summarize import Briefing
 
 
 class MainTest(unittest.TestCase):
@@ -45,18 +46,42 @@ class MainTest(unittest.TestCase):
 
     def test_full_run_sends_voice_then_text_and_saves_state(self):
         with mock.patch.object(app, "fetch_new_mails", return_value=self.fetched()), \
-             mock.patch.object(app, "summarize", return_value=("Résumé.", {"model": "m",
+             mock.patch.object(app, "summarize", return_value=(Briefing("Actus.", "• Reste"), {"model": "m",
                                "credential_expires_at": None, "duration_ms": 1})):
             self.assertEqual(app.main([]), 0)
         self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice", "text"])
-        self.assertIn("Briefing mails du", self.sent[0][1])
+        self.assertIn("Newsletters du", self.sent[0][1])
         self.assertIn("(1/2)", self.sent[1][1])
-        self.assertEqual(self.sent[3][1], "Résumé.")
+        self.assertIn("• Reste", self.sent[3][1])
         state = json.loads((self.state / "state.json").read_text())
         self.assertEqual((state["uidvalidity"], state["last_uid"]), (42, 2))
         report = json.loads((self.state / "last_run.json").read_text())
         self.assertEqual(report["status"], 1)
         self.assertEqual(report["mails"], 2)
+
+    def run_with(self, briefing, args=()):
+        meta = {"model": "m", "credential_expires_at": None, "duration_ms": 1}
+        with mock.patch.object(app, "fetch_new_mails", return_value=self.fetched()) as fetch, \
+             mock.patch.object(app, "summarize", return_value=(briefing, meta)):
+            self.assertEqual(app.main(list(args)), 0)
+        return fetch
+
+    def test_no_newsletter_means_no_voice(self):
+        self.run_with(Briefing("", "• Reste"))
+        self.assertEqual([k for k, _ in self.sent], ["text"])
+
+    def test_only_newsletters_means_no_recap(self):
+        self.run_with(Briefing("Actus.", ""))
+        self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice"])
+
+    def test_preview_sends_but_keeps_state(self):
+        (self.state / "state.json").write_text('{"uidvalidity": 42, "last_uid": 1}')
+        fetch = self.run_with(Briefing("Actus.", "• Reste"), ["--preview"])
+        self.assertEqual(fetch.call_args.args[1], {})           # etat ignore
+        self.assertEqual(fetch.call_args.kwargs["since"].hour, 0)
+        self.assertTrue(all("ESSAI" in t for _, t in self.sent))
+        self.assertEqual(json.loads((self.state / "state.json").read_text())["last_uid"], 1)
+        self.assertFalse((self.state / "last_run.json").exists())
 
     def test_failure_keeps_state_and_notifies(self):
         (self.state / "state.json").write_text('{"uidvalidity": 42, "last_uid": 0}')
@@ -79,7 +104,7 @@ class MainTest(unittest.TestCase):
 
     def test_dry_run_sends_nothing_and_keeps_state(self):
         with mock.patch.object(app, "fetch_new_mails", return_value=self.fetched()), \
-             mock.patch.object(app, "summarize", return_value=("Résumé.", {"model": "m",
+             mock.patch.object(app, "summarize", return_value=(Briefing("Actus.", "• Reste"), {"model": "m",
                                "credential_expires_at": None, "duration_ms": 1})):
             self.assertEqual(app.main(["--dry-run"]), 0)
         self.assertEqual(self.sent, [])

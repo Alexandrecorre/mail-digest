@@ -44,6 +44,27 @@ class ParseTest(unittest.TestCase):
         self.assertIsInstance(m.body, str)
 
 
+class NewsletterTest(unittest.TestCase):
+    def raw(self, bulk):
+        msg = EmailMessage()
+        msg["Subject"] = "Edition"
+        if bulk:
+            msg["List-Unsubscribe"] = "<https://n.example/u>"
+        msg.set_content("Le ministre a écrit :\n> une lettre\n" + "actu " * 600)
+        return msg.as_bytes()
+
+    def test_newsletter_is_read_in_full(self):
+        m = mailmod.parse_message(1, self.raw(True), 1000, max_chars_bulk=5000)
+        self.assertTrue(m.bulk)
+        self.assertGreater(len(m.body), 2900)
+        self.assertIn("une lettre", m.body)  # citation = contenu de l'article
+
+    def test_ordinary_mail_keeps_short_limit(self):
+        m = mailmod.parse_message(1, self.raw(False), 1000, max_chars_bulk=5000)
+        self.assertFalse(m.bulk)
+        self.assertNotIn("une lettre", m.body)
+
+
 class FakeIMAP:
     """IMAP simule : enregistre toutes les commandes pour verifier la lecture seule."""
 
@@ -86,7 +107,7 @@ class FakeIMAP:
 
 def cfg(**kw):
     base = dict(imap_host="imap.example.com", imap_port=993, imap_user="u", imap_password="p",
-                imap_folder="INBOX", max_mails=40, max_chars_per_mail=1000,
+                imap_folder="INBOX", max_mails=40, max_chars_per_mail=1000, max_chars_per_newsletter=5000,
                 max_fetch_bytes=100000, first_run_hours=24)
     base.update(kw)
     return SimpleNamespace(**base)
@@ -131,6 +152,13 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(searches[0][3:], ("SINCE", "13-Dec-2026"))
         self.assertEqual([m.uid for m in res.mails], [1])  # le mail du 11 est hors fenetre
         self.assertEqual(res.last_uid, 2)
+
+    def test_since_overrides_first_run_window(self):
+        fake = FakeIMAP({1: make_raw(), 2: make_raw(date="Fri, 11 Dec 2026 08:00:00 +0100")})
+        with mock.patch.object(mailmod.imaplib, "IMAP4_SSL", fake):
+            res = mailmod.fetch_new_mails(cfg(), {}, now=NOW,
+                                          since=datetime(2026, 12, 11, tzinfo=timezone.utc))
+        self.assertEqual([m.uid for m in res.mails], [1, 2])
 
     def test_max_mails_keeps_most_recent(self):
         fake = FakeIMAP({u: make_raw() for u in range(1, 11)})

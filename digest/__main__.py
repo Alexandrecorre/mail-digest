@@ -3,6 +3,8 @@
     python -m digest                 passage normal (lancé chaque matin)
     python -m digest --dry-run       lit les mails et affiche le résumé : ni voix, ni
                                      Discord, état inchangé
+    python -m digest --preview       essai complet envoyé sur Discord avec les mails depuis
+                                     hier 0 h (même déjà traités), état inchangé
     python -m digest --test-discord  envoie un message texte de test
     python -m digest --test-voice "Bonjour"
                                      synthèse + message vocal Discord de test (sans mail ni Claude)
@@ -20,7 +22,7 @@ import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, time as dtime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -47,42 +49,49 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
-def run(cfg, dry_run: bool) -> dict:
+def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
     tz = ZoneInfo(cfg.timezone)
     now = datetime.now(tz)
     state_file = cfg.state_dir / "state.json"
-    state = _read_json(state_file)
-
-    fetched = fetch_new_mails(cfg, state)
+    if preview:
+        # Essai : mails depuis hier 0 h, meme deja traites ; l'etat n'est ni lu ni modifie.
+        yesterday = (now - timedelta(days=1)).date()
+        fetched = fetch_new_mails(cfg, {}, since=datetime.combine(yesterday, dtime.min, tz))
+    else:
+        fetched = fetch_new_mails(cfg, _read_json(state_file))
     report = {"mails": len(fetched.mails), "omitted": fetched.omitted}
     log(f"{len(fetched.mails)} nouveau(x) mail(s) a resumer, {fetched.omitted} non detaille(s)")
 
+    prefix = "🧪 ESSAI — " if preview else ""
     if not fetched.mails and not fetched.omitted:
         if dry_run:
             print("(aucun nouveau mail)")
-        elif cfg.send_when_empty:
-            discord.send_message(cfg, f"☀️ Briefing du {french_date(now)} : aucun nouveau mail.")
+        elif cfg.send_when_empty or preview:
+            discord.send_message(cfg, f"{prefix}☀️ Briefing du {french_date(now)} : aucun nouveau mail.")
             log("message 'aucun mail' envoye")
     else:
-        text, meta = summarize(cfg, fetched.mails, fetched.omitted, now, tz)
-        report.update(summary_chars=len(text), **meta)
-        log(f"resume obtenu ({len(text)} caracteres, modele {meta['model']})")
+        briefing, meta = summarize(cfg, fetched.mails, fetched.omitted, now, tz)
+        report.update(voice_chars=len(briefing.voice), recap_chars=len(briefing.recap), **meta)
+        log(f"resume obtenu (vocal {len(briefing.voice)} caracteres, ecrit "
+            f"{len(briefing.recap)}, modele {meta['model']})")
         if dry_run:
-            print("\n" + text + "\n")
+            print(f"\n=== VOCAL ===\n{briefing.voice or '(aucune newsletter : pas de vocal)'}\n"
+                  f"\n=== ÉCRIT ===\n{briefing.recap or '(aucun autre mail)'}\n")
         else:
-            voices = tts.synthesize_all(cfg, text)
-            total = len(fetched.mails) + fetched.omitted
-            caption = f"☀️ Briefing mails du {french_date(now)} — {total} mail(s)"
-            # En-tete (visible dans la notification), puis la voix, puis le texte.
-            discord.send_message(cfg, caption)
-            for i, audio in enumerate(voices, 1):
-                suffix = f" ({i}/{len(voices)})" if len(voices) > 1 else ""
-                discord.send_voice(cfg, audio, caption + suffix)
+            # Synthese avant tout envoi : si elle echoue, rien n'est envoye a moitie.
+            voices = tts.synthesize_all(cfg, briefing.voice) if briefing.voice else []
+            if voices:
+                caption = f"{prefix}🎧 Newsletters du {french_date(now)}"
+                discord.send_message(cfg, caption)
+                for i, audio in enumerate(voices, 1):
+                    suffix = f" ({i}/{len(voices)})" if len(voices) > 1 else ""
+                    discord.send_voice(cfg, audio, caption + suffix)
             log(f"{len(voices)} message(s) vocal(aux) envoye(s)")
-            if cfg.send_text:
-                discord.send_message(cfg, text)
+            if briefing.recap:
+                discord.send_message(
+                    cfg, f"{prefix}📬 **Vos autres mails — {french_date(now)}**\n\n{briefing.recap}")
 
-    if not dry_run:
+    if not dry_run and not preview:
         # Les mails ne sont "consommes" qu'apres un envoi reussi : en cas d'echec,
         # ils seront repris dans le briefing suivant.
         _write_json(state_file, {"uidvalidity": fetched.uidvalidity, "last_uid": fetched.last_uid,
@@ -94,6 +103,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="mail-digest", description=__doc__.splitlines()[0])
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--dry-run", action="store_true")
+    group.add_argument("--preview", action="store_true")
     group.add_argument("--test-discord", action="store_true")
     group.add_argument("--test-voice", metavar="TEXTE")
     group.add_argument("--list-voices", action="store_true")
@@ -135,19 +145,19 @@ def main(argv: list[str] | None = None) -> int:
     started = time.time()
     last_run = cfg.state_dir / "last_run.json"
     try:
-        report = run(cfg, args.dry_run)
+        report = run(cfg, args.dry_run, args.preview)
         status = 1
     except Exception as exc:  # message deja sans secret (cf http.py, mail.py)
         log(f"ECHEC : {type(exc).__name__}: {exc}")
         report, status = {"error": f"{type(exc).__name__}: {exc}"[:500]}, 0
-        if not args.dry_run and cfg.discord_bot_token and "Discord" not in str(exc):
+        if not args.dry_run and not args.preview and cfg.discord_bot_token and "Discord" not in str(exc):
             try:
                 discord.send_message(cfg, "⚠️ Le briefing mails de ce matin a échoué. "
                                            "Les mails seront repris demain (détails dans "
                                            "journalctl -u mail-digest sur vps-outils).")
             except Exception as exc2:
                 log(f"notification d'echec impossible : {exc2}")
-    if not args.dry_run:
+    if not args.dry_run and not args.preview:
         report.update(status=status, finished_at=int(time.time()),
                       duration_seconds=round(time.time() - started, 1))
         try:

@@ -59,17 +59,20 @@ def _short_url(match: re.Match) -> str:
     return f"[lien {host.removeprefix('www.')}]"
 
 
-def clean_text(text: str) -> str:
-    """Texte lisible et compact : sans liens complets, citations ni blancs superflus."""
+def clean_text(text: str, keep_quotes: bool = False) -> str:
+    """Texte lisible et compact : sans liens complets, citations ni blancs superflus.
+
+    keep_quotes : pour les newsletters, ou « Untel a écrit : » et « > » font partie de
+    l'article et n'annoncent pas l'historique d'une conversation."""
     text = html.unescape(text)
     text = _INVISIBLE.sub("", text)
     text = _URL.sub(_short_url, text)
     lines = []
     for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
         stripped = line.strip()
-        if _REPLY_HEADER.match(stripped):
+        if not keep_quotes and _REPLY_HEADER.match(stripped):
             break  # historique de la conversation : deja resume les jours precedents
-        if stripped.startswith(">"):
+        if not keep_quotes and stripped.startswith(">"):
             continue
         lines.append(re.sub(r"[ \t ]+", " ", stripped))
     text = "\n".join(lines)
@@ -93,6 +96,12 @@ def strip_markdown(text: str) -> str:
     text = re.sub(r"(?<!\w)\*(?!\s)|(?<!\s)\*(?!\w)", "", text)
     text = re.sub(r"^\s*[*•]\s+", "- ", text, flags=re.MULTILINE)
     return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def strip_links(text: str) -> str:
+    """Retire tout lien cliquable (le recapitulatif vient de mails non fiables)."""
+    text = re.sub(r"\[([^\]\n]*)\]\([^)\n]*\)", r"\1", text)  # lien masque Markdown
+    return _URL.sub(_short_url, text)
 
 
 def _split_units(text: str, fits) -> list[str]:
