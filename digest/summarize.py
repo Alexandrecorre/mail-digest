@@ -132,6 +132,8 @@ Markdown, de titres, de listes, d'emoji, d'URL. Nombres, dates et montants écri
 les dit (« le 3 janvier », « 45 euros »).
 - Ouvre par « Bonjour » et le jour, en une phrase. Termine par une formule très courte. Ne \
 parle ni des notes, ni de la sélection, ni des newsletters elles-mêmes.
+- Relis-toi avant de répondre : accords, conjugaison, élisions (« qui la jugeait », jamais \
+« qui l'jugeait »), mots manquants. La voix lira chaque faute.
 - Longueur : au plus {max_chars} caractères en tout. N'étire jamais. Réponds uniquement par le \
 texte à lire."""
 
@@ -271,7 +273,15 @@ def parse_analysis(text: str, nonce: str, cfg) -> tuple[list[Topic], str]:
         raise SummaryError(f"liste de sujets illisible : {type(exc).__name__}") from exc
     if re.fullmatch(r"\W*aucune?\W*", recap, re.IGNORECASE):
         recap = ""
-    return sorted(topics, key=lambda t: t.score, reverse=True), strip_links(recap)
+    return sorted(topics, key=lambda t: t.score, reverse=True), order_recap(strip_links(recap))
+
+
+def order_recap(recap: str) -> str:
+    """Rubriques toujours dans l'ordre 🔴 🟠 🔵, quel que soit celui choisi par le modele."""
+    parts = re.split(r"^(?=[ \t]*(?:🔴|🟠|🔵))", recap, flags=re.MULTILINE)
+    rank = {"🔴": 1, "🟠": 2, "🔵": 3}
+    parts = [p.strip() for p in parts if p.strip()]
+    return "\n\n".join(sorted(parts, key=lambda p: rank.get(p[0], 0)))  # tri stable
 
 
 def _topic(item: dict, cfg) -> Topic:

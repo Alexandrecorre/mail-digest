@@ -109,6 +109,12 @@ class AnalysisTest(unittest.TestCase):
     def test_nothing(self):
         self.assertEqual(self.parse("[SUJETS-n0]\n[]\n[ECRIT-n0]\nAucun."), ([], ""))
 
+    def test_recap_sections_are_always_in_order(self):
+        out = s.order_recap("🟠 **Alertes**\n• a\n• b\n\n🔵 **Pour info**\n• c\n\n🔴 **À faire**\n• d")
+        self.assertEqual(out, "🔴 **À faire**\n• d\n\n🟠 **Alertes**\n• a\n• b\n\n🔵 **Pour info**\n• c")
+        self.assertEqual(s.order_recap("• sans rubrique"), "• sans rubrique")
+        self.assertEqual(s.order_recap(""), "")
+
     def test_bad_format_is_rejected(self):
         bad = json.dumps([topic(p=11)])
         for text in ("Bonjour.", "[SUJETS-n0]\n[]", "[SUJETS-zz]\n[]\n[ECRIT-zz]\nb",
