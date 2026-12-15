@@ -15,7 +15,7 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
-      - name: Tests unitaires (sans reseau : IMAP, Claude, TTS et Discord simules)
+      - name: "Tests unitaires (sans reseau : IMAP, Claude, TTS et Discord simules)"
         run: python -m unittest discover -s tests -t . -v
 
   image:
