@@ -1,6 +1,6 @@
 # mail-digest — briefing vocal quotidien des mails
 
-Chaque matin à 7 h (heure de Paris), un conteneur Docker sur **vps-outils** :
+Chaque matin (5 h, heure de Paris), un conteneur Docker sur **vps-outils** :
 
 1. lit **en lecture seule** les nouveaux mails d'une boîte dédiée (IMAP) ;
 2. **Claude** (abonnement, Claude Code, jeton `claude setup-token`) extrait et note tous les
@@ -128,7 +128,7 @@ transmis à Claude limité à son jeton, rejet d'une réponse à plusieurs tours
 
 - `/opt/mail-digest/` : `docker-compose.yml`, `secrets/` (root:10001, 0750 ; fichiers 0440),
   `state/`, `src/` (copie de ce dépôt), `mail-digest-run.sh`.
-- `mail-digest.timer` : 07:00 Europe/Paris → `mail-digest.service` → `mail-digest-run.sh`
+- `mail-digest.timer` : 05:00 Europe/Paris → `mail-digest.service` → `mail-digest-run.sh`
   (`docker compose run --rm`), qui publie les métriques `mail_digest_*` (textfile collector)
   et pingue Uptime Kuma en cas de succès.
 - Alertes : `MailDigestFailed`, `MailDigestTooOld` (> 26 h), `MailDigestClaudeTokenExpiring`
