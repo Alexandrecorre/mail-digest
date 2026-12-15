@@ -54,7 +54,9 @@ sont retirés du récapitulatif écrit.
 - **Score** = moyenne pondérée, sur 10, de trois notes de Claude : pertinence (selon
   `DIGEST_PROFILE`), intérêt, positivité. Calculé par le script, pas par le modèle. Les notes
   varient d'environ 0,5 point d'un passage à l'autre.
-- Vocal : uniquement les sujets de newsletters au-dessus du seuil ; aucun sujet retenu = pas de vocal.
+- Vocal : uniquement les sujets de newsletters au-dessus du seuil ; ni sujet retenu ni savoir du jour = pas de vocal.
+- **Savoir du jour** : une fiche de tellme.run (`GET /get/briefing`, art ou géographie) conclut
+  le vocal, y compris sans newsletter ni mail. Facultatif et jamais bloquant.
 - Débrief : ni mails de bienvenue, ni publicités, ni rappels de newsletters.
 - Deux appels à Claude (analyse, puis rédaction), tous deux sans outil. Réponse hors format = échec.
 - Envois en nombre (en-tête `List-Unsubscribe`) : lus jusqu'à `DIGEST_MAX_CHARS_PER_NEWSLETTER`.
@@ -76,6 +78,7 @@ Secrets (fichiers dans `SECRETS_DIR`, défaut `/run/secrets`) :
 | `imap_password` | mot de passe (d'application) de la boîte dédiée |
 | `claude_oauth_token` | jeton longue durée produit par `claude setup-token` (abonnement Pro/Max) |
 | `google_tts_api_key` | clé d'API Google Cloud **restreinte à l'API Text-to-Speech** |
+| `tellme_token` | jeton de lecture de l'API Tellme (seulement si `TELLME_API_URL` est défini) |
 | `discord_bot_token` | jeton du bot Discord (sur vps-outils : celui de Mayushii, lu dans son vault) |
 
 Variables d'environnement :
@@ -93,6 +96,8 @@ Variables d'environnement :
 | `DIGEST_PROFILE` | adulte en France, à l'aise avec le numérique | description du destinataire et de ses centres d'intérêt |
 | `DIGEST_SCORE_THRESHOLD` | 5 | score minimal (sur 10) pour entrer dans le vocal |
 | `DIGEST_SCORE_WEIGHTS` | `40,35,25` | poids de pertinence, intérêt, positivité |
+| `TELLME_API_URL` | — (désactivé) | ex. `https://tellme.run/api` : active le savoir du jour |
+| `TELLME_COLLECTIONS` | `art,geographie` | thèmes ou collections Tellme utilisés |
 | `DIGEST_VOICE_MAX_CHARS` | 4000 | longueur maximale visée du vocal |
 | `DIGEST_FIRST_RUN_HOURS` | 24 | fenêtre du premier passage |
 | `DIGEST_SEND_WHEN_EMPTY` | `true` | prévenir quand il n'y a aucun mail |
