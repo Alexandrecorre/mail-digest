@@ -86,6 +86,10 @@ class Config:
     discord_user_id: str
     discord_channel_id: str
     send_when_empty: bool
+    # Savoir du jour (tellme.run), facultatif
+    tellme_api_url: str
+    tellme_token: str
+    tellme_collections: str
     # Divers
     state_dir: Path
     timezone: str
@@ -108,6 +112,7 @@ def load_config(parts=ALL_PARTS) -> Config:
         raise ConfigError("DISCORD_CHANNEL_ID ou DISCORD_USER_ID requis")
 
     secrets_dir = Path(_env("SECRETS_DIR", "/run/secrets"))
+    tellme_api_url = _env("TELLME_API_URL", "").rstrip("/")
     try:
         rate = float(_env("TTS_SPEAKING_RATE", "1.0"))
     except ValueError as exc:
@@ -146,6 +151,9 @@ def load_config(parts=ALL_PARTS) -> Config:
         discord_user_id=discord_user_id,
         discord_channel_id=discord_channel_id,
         send_when_empty=_env_bool("DIGEST_SEND_WHEN_EMPTY", True),
+        tellme_api_url=tellme_api_url,
+        tellme_token=_secret(secrets_dir, "tellme_token", bool(tellme_api_url) and "claude" in parts),
+        tellme_collections=_env("TELLME_COLLECTIONS", "art,geographie"),
         state_dir=Path(_env("STATE_DIR", "/state")),
         timezone=_env("TZ", "Europe/Paris"),
     )

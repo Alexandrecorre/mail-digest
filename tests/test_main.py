@@ -8,6 +8,7 @@ from unittest import mock
 from digest import __main__ as app
 from digest.mail import FetchResult, Mail
 from digest.summarize import Briefing, Topic
+from digest.tellme import Card
 
 
 class MainTest(unittest.TestCase):
@@ -50,7 +51,7 @@ class MainTest(unittest.TestCase):
                                "credential_expires_at": None, "duration_ms": 1})):
             self.assertEqual(app.main([]), 0)
         self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice", "text"])
-        self.assertIn("Newsletters du", self.sent[0][1])
+        self.assertIn("Briefing du", self.sent[0][1])
         self.assertIn("(1/2)", self.sent[1][1])
         self.assertIn("• Reste", self.sent[3][1])
         state = json.loads((self.state / "state.json").read_text())
@@ -78,6 +79,22 @@ class MainTest(unittest.TestCase):
         self.assertIn("Rien à signaler", self.sent[3][1])
         self.assertIn("✅ **7,2** Manga · *N* (P8 I7 +6)", self.sent[4][1])
         self.assertIn("▫️ **1,8** Séisme", self.sent[4][1])
+
+    def test_tellme_card_without_any_mail_still_gives_a_voice(self):
+        card = Card("Ville", "Boston", [], "Texte.")
+        meta = {"model": "m", "credential_expires_at": None, "duration_ms": 1}
+        with mock.patch.object(app, "fetch_new_mails", return_value=FetchResult([], 0, 42, 5)), \
+             mock.patch.object(app, "fetch_card", return_value=card), \
+             mock.patch.object(app, "summarize", return_value=(Briefing("Boston.", ""), meta)) as summ:
+            self.assertEqual(app.main([]), 0)
+        self.assertEqual(summ.call_args.args[-1], card)
+        self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice", "text"])
+        self.assertIn("Aucun nouveau mail", self.sent[3][1])
+
+    def test_tellme_failure_does_not_block_the_briefing(self):
+        with mock.patch.object(app, "fetch_card", side_effect=RuntimeError("HTTP 500")):
+            self.run_with(Briefing("Actus.", "• Reste"))
+        self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice", "text"])
 
     def test_draft_sends_nothing(self):
         fetch = self.run_with(Briefing("Actus.", "• Reste"), ["--draft"])

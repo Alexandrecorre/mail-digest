@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 from digest import summarize as s
 from digest.mail import Mail
+from digest.tellme import Card
 
 TZ = ZoneInfo("Europe/Paris")
 NOW = datetime(2026, 12, 14, 7, 0, tzinfo=TZ)
@@ -119,7 +120,7 @@ class AnalysisTest(unittest.TestCase):
 
 
 class SummarizeTest(unittest.TestCase):
-    def run_with(self, topics):
+    def run_with(self, topics, mails=None, card=None):
         prompts = []
 
         def fake(_cfg, system, prompt):
@@ -130,7 +131,7 @@ class SummarizeTest(unittest.TestCase):
             return {**ResultTest.ok, "result": text, "modelUsage": {"m": {}}}
 
         with mock.patch.object(s, "run_claude", fake):
-            briefing, meta = s.summarize(cfg(), [mail()], 0, NOW, TZ)
+            briefing, meta = s.summarize(cfg(), [mail()] if mails is None else mails, 0, NOW, TZ, card)
         return briefing, meta, prompts
 
     def test_only_topics_above_threshold_reach_the_voice(self):
@@ -145,6 +146,16 @@ class SummarizeTest(unittest.TestCase):
     def test_no_topic_kept_means_no_voice_and_no_second_call(self):
         b, _, prompts = self.run_with([topic(p=1, i=1, pos=1)])
         self.assertEqual((b.voice, b.recap, len(prompts)), ("", "• reste", 1))
+
+
+    def test_card_alone_gives_a_voice(self):
+        card = Card("Ville du Monde", "Boston", ["États-Unis"], "Une ville.")
+        b, _, prompts = self.run_with([topic(p=1, i=1, pos=1)], card=card)
+        self.assertEqual((b.voice, len(prompts)), ("Bonjour, voici.", 2))
+        self.assertIn("Boston", prompts[1])
+        self.assertNotIn("actualite", prompts[1])
+        b, meta, prompts = self.run_with([], mails=[], card=card)  # aucun mail : un seul appel
+        self.assertEqual((b.voice, len(prompts), meta["topics"]), ("Bonjour, voici.", 1, 0))
 
 
 class FakeClaudeTest(unittest.TestCase):

@@ -32,6 +32,7 @@ from . import discord, tts
 from .config import ConfigError, load_config
 from .mail import fetch_new_mails
 from .summarize import french_date, scores_message, summarize
+from .tellme import fetch_card
 
 
 def log(msg: str) -> None:
@@ -64,27 +65,36 @@ def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
     report = {"mails": len(fetched.mails), "omitted": fetched.omitted}
     log(f"{len(fetched.mails)} nouveau(x) mail(s) a resumer, {fetched.omitted} non detaille(s)")
 
+    card = None
+    try:
+        card = fetch_card(cfg)
+    except Exception as exc:  # rubrique facultative : le briefing part quand meme
+        log(f"ATTENTION : savoir du jour indisponible : {type(exc).__name__}: {exc}")
+    report["tellme_card"] = bool(card)
+
     prefix = "🧪 ESSAI — " if preview else ""
-    if not fetched.mails and not fetched.omitted:
+    has_mail = bool(fetched.mails or fetched.omitted)
+    if not has_mail and not card:
         if dry_run:
             print("(aucun nouveau mail)")
         elif cfg.send_when_empty or preview:
             discord.send_message(cfg, f"{prefix}☀️ Briefing du {french_date(now)} : aucun nouveau mail.")
             log("message 'aucun mail' envoye")
     else:
-        briefing, meta = summarize(cfg, fetched.mails, fetched.omitted, now, tz)
+        briefing, meta = summarize(cfg, fetched.mails, fetched.omitted, now, tz, card)
         report.update(voice_chars=len(briefing.voice), recap_chars=len(briefing.recap), **meta)
         log(f"resume obtenu (vocal {len(briefing.voice)} caracteres, ecrit "
             f"{len(briefing.recap)}, modele {meta['model']})")
         # Structure du briefing : 1. vocal, 2. autres mails, 3. tous les sujets et leurs notes.
         day = french_date(now)
-        recap = briefing.recap or "Rien à signaler dans vos autres mails."
+        recap = briefing.recap or ("Rien à signaler dans vos autres mails." if has_mail
+                                   else "Aucun nouveau mail.")
         texts = [f"{prefix}📬 **Vos mails — {day}**\n\n{recap}"]
         scores = scores_message(briefing, cfg.score_threshold)
         if scores:
             texts.append(f"{prefix}📊 **Sujets des newsletters — {day}**\n{scores}")
         if dry_run or preview:  # lancement manuel seulement : jamais de contenu au journal
-            print("\n=== VOCAL ===\n" + (briefing.voice or "(aucun sujet retenu : pas de vocal)"))
+            print("\n=== VOCAL ===\n" + (briefing.voice or "(ni sujet retenu ni savoir du jour : pas de vocal)"))
             for text in texts:
                 print(f"\n=== MESSAGE ===\n{text}")
             print()
@@ -92,7 +102,7 @@ def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
             # Synthese avant tout envoi : si elle echoue, rien n'est envoye a moitie.
             voices = tts.synthesize_all(cfg, briefing.voice) if briefing.voice else []
             if voices:
-                caption = f"{prefix}🎧 Newsletters du {day}"
+                caption = f"{prefix}🎧 Briefing du {day}"
                 discord.send_message(cfg, caption)
                 for i, audio in enumerate(voices, 1):
                     suffix = f" ({i}/{len(voices)})" if len(voices) > 1 else ""
