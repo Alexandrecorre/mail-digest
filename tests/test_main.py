@@ -7,7 +7,7 @@ from unittest import mock
 
 from digest import __main__ as app
 from digest.mail import FetchResult, Mail
-from digest.summarize import Briefing
+from digest.summarize import Briefing, Topic
 
 
 class MainTest(unittest.TestCase):
@@ -70,9 +70,14 @@ class MainTest(unittest.TestCase):
         self.run_with(Briefing("", "• Reste"))
         self.assertEqual([k for k, _ in self.sent], ["text"])
 
-    def test_only_newsletters_means_no_recap(self):
-        self.run_with(Briefing("Actus.", ""))
-        self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice"])
+    def test_order_is_voice_then_mails_then_scores(self):
+        kept = Topic("Manga", "culture", ["N"], "f", 8, 7, 6, 7.2)
+        dropped = Topic("Séisme", "monde", ["N"], "f", 1, 4, 0, 1.8)
+        self.run_with(Briefing("Actus.", "", [kept], [dropped]))
+        self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice", "text", "text"])
+        self.assertIn("Rien à signaler", self.sent[3][1])
+        self.assertIn("✅ **7,2** Manga · *N* (P8 I7 +6)", self.sent[4][1])
+        self.assertIn("▫️ **1,8** Séisme", self.sent[4][1])
 
     def test_draft_sends_nothing(self):
         fetch = self.run_with(Briefing("Actus.", "• Reste"), ["--draft"])

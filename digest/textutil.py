@@ -105,7 +105,7 @@ def strip_links(text: str) -> str:
 
 
 def _split_units(text: str, fits) -> list[str]:
-    """Decoupe en paragraphes, puis phrases, puis mots, jusqu'a ce que chaque morceau tienne."""
+    """Decoupe en paragraphes, puis lignes, phrases et mots, jusqu'a ce que chaque morceau tienne."""
     chunks: list[str] = []
     current = ""
 
@@ -127,6 +127,9 @@ def _split_units(text: str, fits) -> list[str]:
             return
         # Morceau trop long a lui seul : on descend d'un niveau.
         if sep == "\n\n":
+            for line in piece.split("\n"):
+                add(line, "\n")
+        elif sep == "\n":
             for sentence in re.split(r"(?<=[.!?…])\s+", piece):
                 add(sentence, " ")
         else:

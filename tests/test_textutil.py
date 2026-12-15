@@ -44,6 +44,11 @@ class TextUtilTest(unittest.TestCase):
         chunks = split_by_chars("a" * 25, 10)
         self.assertEqual(["a" * 10, "a" * 10, "a" * 5], chunks)
 
+    def test_split_keeps_lines_whole(self):
+        lines = [f"• ligne {i}. Suite" for i in range(20)]
+        chunks = split_by_chars("\n".join(lines), 60)
+        self.assertEqual("\n".join(chunks).split("\n"), lines)
+
     def test_split_short_text_single_chunk(self):
         self.assertEqual(split_by_chars("Bonjour.", 4000), ["Bonjour."])
 

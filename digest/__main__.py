@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 from . import discord, tts
 from .config import ConfigError, load_config
 from .mail import fetch_new_mails
-from .summarize import french_date, summarize
+from .summarize import french_date, scores_message, summarize
 
 
 def log(msg: str) -> None:
@@ -49,14 +49,6 @@ def _write_json(path: Path, data: dict) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
-
-
-def print_topics(briefing, threshold: float) -> None:
-    print(f"\n=== SUJETS (seuil {threshold:g}) ===\nscore  pert. int. pos.")
-    for mark, topics in (("✔", briefing.kept), ("✘", briefing.dropped)):
-        for t in topics:
-            print(f"{mark} {t.score:4.1f}  {t.relevance:>3} {t.interest:>4} {t.positivity:>4}   "
-                  f"[{t.theme}] {t.title} ({', '.join(t.sources)})")
 
 
 def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
@@ -84,23 +76,30 @@ def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
         report.update(voice_chars=len(briefing.voice), recap_chars=len(briefing.recap), **meta)
         log(f"resume obtenu (vocal {len(briefing.voice)} caracteres, ecrit "
             f"{len(briefing.recap)}, modele {meta['model']})")
-        if dry_run:
-            print_topics(briefing, cfg.score_threshold)
-            print(f"\n=== VOCAL ===\n{briefing.voice or '(aucun sujet retenu : pas de vocal)'}\n"
-                  f"\n=== ÉCRIT ===\n{briefing.recap or '(aucun autre mail)'}\n")
-        else:
+        # Structure du briefing : 1. vocal, 2. autres mails, 3. tous les sujets et leurs notes.
+        day = french_date(now)
+        recap = briefing.recap or "Rien à signaler dans vos autres mails."
+        texts = [f"{prefix}📬 **Vos mails — {day}**\n\n{recap}"]
+        scores = scores_message(briefing, cfg.score_threshold)
+        if scores:
+            texts.append(f"{prefix}📊 **Sujets des newsletters — {day}**\n{scores}")
+        if dry_run or preview:  # lancement manuel seulement : jamais de contenu au journal
+            print("\n=== VOCAL ===\n" + (briefing.voice or "(aucun sujet retenu : pas de vocal)"))
+            for text in texts:
+                print(f"\n=== MESSAGE ===\n{text}")
+            print()
+        if not dry_run:
             # Synthese avant tout envoi : si elle echoue, rien n'est envoye a moitie.
             voices = tts.synthesize_all(cfg, briefing.voice) if briefing.voice else []
             if voices:
-                caption = f"{prefix}🎧 Newsletters du {french_date(now)}"
+                caption = f"{prefix}🎧 Newsletters du {day}"
                 discord.send_message(cfg, caption)
                 for i, audio in enumerate(voices, 1):
                     suffix = f" ({i}/{len(voices)})" if len(voices) > 1 else ""
                     discord.send_voice(cfg, audio, caption + suffix)
             log(f"{len(voices)} message(s) vocal(aux) envoye(s)")
-            if briefing.recap:
-                discord.send_message(
-                    cfg, f"{prefix}📬 **Vos autres mails — {french_date(now)}**\n\n{briefing.recap}")
+            for text in texts:
+                discord.send_message(cfg, text)
 
     if not dry_run and not preview:
         # Les mails ne sont "consommes" qu'apres un envoi reussi : en cas d'echec,
