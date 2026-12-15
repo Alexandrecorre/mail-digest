@@ -5,6 +5,8 @@
                                      Discord, état inchangé
     python -m digest --preview       essai complet envoyé sur Discord avec les mails depuis
                                      hier 0 h (même déjà traités), état inchangé
+    python -m digest --draft         même fenêtre que --preview, mais affiche seulement : notes
+                                     des sujets, texte du vocal et récapitulatif (relecture)
     python -m digest --test-discord  envoie un message texte de test
     python -m digest --test-voice "Bonjour"
                                      synthèse + message vocal Discord de test (sans mail ni Claude)
@@ -49,6 +51,14 @@ def _write_json(path: Path, data: dict) -> None:
     os.replace(tmp, path)
 
 
+def print_topics(briefing, threshold: float) -> None:
+    print(f"\n=== SUJETS (seuil {threshold:g}) ===\nscore  pert. int. pos.")
+    for mark, topics in (("✔", briefing.kept), ("✘", briefing.dropped)):
+        for t in topics:
+            print(f"{mark} {t.score:4.1f}  {t.relevance:>3} {t.interest:>4} {t.positivity:>4}   "
+                  f"[{t.theme}] {t.title} ({', '.join(t.sources)})")
+
+
 def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
     tz = ZoneInfo(cfg.timezone)
     now = datetime.now(tz)
@@ -75,7 +85,8 @@ def run(cfg, dry_run: bool = False, preview: bool = False) -> dict:
         log(f"resume obtenu (vocal {len(briefing.voice)} caracteres, ecrit "
             f"{len(briefing.recap)}, modele {meta['model']})")
         if dry_run:
-            print(f"\n=== VOCAL ===\n{briefing.voice or '(aucune newsletter : pas de vocal)'}\n"
+            print_topics(briefing, cfg.score_threshold)
+            print(f"\n=== VOCAL ===\n{briefing.voice or '(aucun sujet retenu : pas de vocal)'}\n"
                   f"\n=== ÉCRIT ===\n{briefing.recap or '(aucun autre mail)'}\n")
         else:
             # Synthese avant tout envoi : si elle echoue, rien n'est envoye a moitie.
@@ -104,12 +115,13 @@ def main(argv: list[str] | None = None) -> int:
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--dry-run", action="store_true")
     group.add_argument("--preview", action="store_true")
+    group.add_argument("--draft", action="store_true")
     group.add_argument("--test-discord", action="store_true")
     group.add_argument("--test-voice", metavar="TEXTE")
     group.add_argument("--list-voices", action="store_true")
     args = parser.parse_args(argv)
 
-    if args.dry_run:
+    if args.dry_run or args.draft:
         parts = ("imap", "claude")
     elif args.test_discord:
         parts = ("discord",)
@@ -142,22 +154,24 @@ def main(argv: list[str] | None = None) -> int:
         log(f"ECHEC : {exc}")
         return 1
 
+    dry_run = args.dry_run or args.draft
+    window = args.preview or args.draft
     started = time.time()
     last_run = cfg.state_dir / "last_run.json"
     try:
-        report = run(cfg, args.dry_run, args.preview)
+        report = run(cfg, dry_run, window)
         status = 1
     except Exception as exc:  # message deja sans secret (cf http.py, mail.py)
         log(f"ECHEC : {type(exc).__name__}: {exc}")
         report, status = {"error": f"{type(exc).__name__}: {exc}"[:500]}, 0
-        if not args.dry_run and not args.preview and cfg.discord_bot_token and "Discord" not in str(exc):
+        if not dry_run and not window and cfg.discord_bot_token and "Discord" not in str(exc):
             try:
                 discord.send_message(cfg, "⚠️ Le briefing mails de ce matin a échoué. "
                                            "Les mails seront repris demain (détails dans "
                                            "journalctl -u mail-digest sur vps-outils).")
             except Exception as exc2:
                 log(f"notification d'echec impossible : {exc2}")
-    if not args.dry_run and not args.preview:
+    if not dry_run and not window:
         report.update(status=status, finished_at=int(time.time()),
                       duration_seconds=round(time.time() - started, 1))
         try:

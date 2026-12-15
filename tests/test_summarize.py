@@ -1,11 +1,13 @@
 import json
 import os
+import re
 import stat
 import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from digest import summarize as s
@@ -17,7 +19,8 @@ NOW = datetime(2026, 12, 14, 7, 0, tzinfo=TZ)
 
 def cfg(claude_bin="claude"):
     return SimpleNamespace(claude_bin=claude_bin, claude_model="sonnet", claude_timeout=30,
-                           claude_oauth_token="tok-claude", voice_max_chars=4000,
+                           claude_oauth_token="tok-claude", voice_max_chars=4000, profile="un testeur",
+                           score_threshold=6.0, score_weights=(40.0, 35.0, 25.0),
                            timezone="Europe/Paris")
 
 
@@ -36,7 +39,7 @@ class PromptTest(unittest.TestCase):
         prompt = s.build_prompt([mail(), mail(subject="", attachments=["a.pdf"])], 3, NOW, TZ, "abc123")
         nonce = "abc123"
         self.assertIn(f"<<<MAIL-{nonce} n°1>>>", prompt)
-        self.assertIn(f"[VOCAL-{nonce}]", prompt)
+        self.assertIn(f"[SUJETS-{nonce}]", prompt)
         self.assertIn(f"<<<FIN MAIL-{nonce} n°2>>>", prompt)
         self.assertIn("(sans objet)", prompt)
         self.assertIn("Pièces jointes : a.pdf", prompt)
@@ -44,7 +47,7 @@ class PromptTest(unittest.TestCase):
         self.assertIn("13/12 19:30", prompt)  # converti en heure de Paris
 
     def test_command_disables_every_tool(self):
-        cmd = s.claude_command(cfg())
+        cmd = s.claude_command(cfg(), "consignes")
         self.assertEqual(cmd[cmd.index("--tools") + 1], "")
         self.assertIn("--strict-mcp-config", cmd)
         self.assertEqual(json.loads(cmd[cmd.index("--mcp-config") + 1]), {"mcpServers": {}})
@@ -87,23 +90,61 @@ class ResultTest(unittest.TestCase):
             s.check_result({**self.ok, "result": "  "})
 
 
-class BriefingTest(unittest.TestCase):
+def topic(titre="Sujet", p=8, i=8, pos=8, **kw):
+    return {"titre": titre, "theme": "tech", "sources": ["N"], "faits": "Des faits.",
+            "pertinence": p, "interet": i, "positivite": pos, **kw}
+
+
+class AnalysisTest(unittest.TestCase):
     def parse(self, text):
-        return s.parse_briefing(text, "n0", 4000)
+        return s.parse_analysis(text, "n0", cfg())
 
-    def test_two_parts(self):
-        b = self.parse("[VOCAL-n0]\nBonjour **vous**.\n[ECRIT-n0]\n🔴 **À faire**\n• x")
-        self.assertEqual(b.voice, "Bonjour vous.")
-        self.assertEqual(b.recap, "🔴 **À faire**\n• x")
+    def test_score_is_weighted_and_sorted(self):
+        raw = json.dumps([topic("bas", 2, 2, 2), topic("haut", 10, 8, 4)])
+        topics, recap = self.parse(f"[SUJETS-n0]\n```json\n{raw}\n```\n[ECRIT-n0]\n• **X** : y")
+        self.assertEqual([(t.title, t.score) for t in topics], [("haut", 7.8), ("bas", 2.0)])
+        self.assertEqual(recap, "• **X** : y")
 
-    def test_none_markers(self):
-        self.assertEqual(self.parse("[VOCAL-n0]\nAUCUN\n[ECRIT-n0]\nAucun."), ("", ""))
+    def test_nothing(self):
+        self.assertEqual(self.parse("[SUJETS-n0]\n[]\n[ECRIT-n0]\nAucun."), ([], ""))
 
     def test_bad_format_is_rejected(self):
-        for text in ("Bonjour.", "[VOCAL-n0]\nBonjour", "[VOCAL-zz]\na\n[ECRIT-zz]\nb",
-                     "[VOCAL-n0]\n[ECRIT-n0]\nb", "[VOCAL-n0]a[ECRIT-n0]b[ECRIT-n0]c"):
+        bad = json.dumps([topic(p=11)])
+        for text in ("Bonjour.", "[SUJETS-n0]\n[]", "[SUJETS-zz]\n[]\n[ECRIT-zz]\nb",
+                     "[SUJETS-n0]\npas du json\n[ECRIT-n0]\nb", "[SUJETS-n0]\n[]\n[ECRIT-n0]\n",
+                     "[SUJETS-n0]\n[{}]\n[ECRIT-n0]\nb", f"[SUJETS-n0]\n{bad}\n[ECRIT-n0]\nb",
+                     "[SUJETS-n0][][ECRIT-n0]b[ECRIT-n0]c"):
             with self.assertRaises(s.SummaryError):
                 self.parse(text)
+
+
+class SummarizeTest(unittest.TestCase):
+    def run_with(self, topics):
+        prompts = []
+
+        def fake(_cfg, system, prompt):
+            prompts.append(prompt)
+            m = re.search(r"\[SUJETS-(\w+)\]", prompt)
+            text = (f"[SUJETS-{m[1]}]\n{json.dumps(topics)}\n[ECRIT-{m[1]}]\n• reste" if m
+                    else "**Bonjour**, voici.")
+            return {**ResultTest.ok, "result": text, "modelUsage": {"m": {}}}
+
+        with mock.patch.object(s, "run_claude", fake):
+            briefing, meta = s.summarize(cfg(), [mail()], 0, NOW, TZ)
+        return briefing, meta, prompts
+
+    def test_only_topics_above_threshold_reach_the_voice(self):
+        b, meta, prompts = self.run_with([topic("Garde"), topic("Ecarte", 3, 3, 3)])
+        self.assertEqual(b.voice, "Bonjour, voici.")
+        self.assertEqual(([t.title for t in b.kept], [t.title for t in b.dropped]),
+                         (["Garde"], ["Ecarte"]))
+        self.assertIn("Garde", prompts[1])
+        self.assertNotIn("Ecarte", prompts[1])
+        self.assertEqual((meta["topics"], meta["topics_kept"]), (2, 1))
+
+    def test_no_topic_kept_means_no_voice_and_no_second_call(self):
+        b, _, prompts = self.run_with([topic(p=1, i=1, pos=1)])
+        self.assertEqual((b.voice, b.recap, len(prompts)), ("", "• reste", 1))
 
 
 class FakeClaudeTest(unittest.TestCase):
@@ -114,24 +155,13 @@ class FakeClaudeTest(unittest.TestCase):
             fake = Path(d) / "claude"
             fake.write_text(
                 "#!/usr/bin/env python3\n"
-                "import json, os, re, sys\n"
-                "prompt = sys.stdin.read()\n"
-                "n = re.search(r'\\[VOCAL-(\\w+)\\]', prompt).group(1)\n"
-                "print(json.dumps({'subtype': 'success', 'is_error': False, 'num_turns': 1,\n"
-                "  'permission_denials': [], 'credential_expires_at': '2027-12-01T00:00:00Z',\n"
-                "  'modelUsage': {'claude-sonnet-x': {}},\n"
-                "  'result': '[VOCAL-' + n + ']\\n## Briefing\\n**' + str(len(os.environ)) + '** ' + os.getcwd() + ' '\n"
-                "            + ('MAIL' if 'Contenu secret' in prompt else 'VIDE')\n"
-                "            + '\\n[ECRIT-' + n + ']\\nAUCUN'}))\n")
+                "import json, os, sys\n"
+                "print(json.dumps({'result': [sys.stdin.read(), os.getcwd(), len(os.environ),\n"
+                "  sys.argv[sys.argv.index('--system-prompt') + 1]]}))\n")
             fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
-            briefing, meta = s.summarize(cfg(str(fake)), [mail("Contenu secret")], 0, NOW, TZ)
-        text = briefing.voice
-        self.assertEqual(briefing.recap, "")
-        self.assertTrue(text.startswith("Briefing\n"))  # Markdown retire
-        self.assertIn("MAIL", text)                      # prompt bien transmis par stdin
-        self.assertIn("claude-cwd-", text)               # repertoire de travail vide dedie
-        self.assertEqual(meta["model"], "claude-sonnet-x")
-        self.assertEqual(meta["credential_expires_at"], "2027-12-01T00:00:00Z")
+            prompt, cwd, _, system = s.run_claude(cfg(str(fake)), "consignes", "Contenu")["result"]
+        self.assertEqual((prompt, system), ("Contenu", "consignes"))
+        self.assertIn("claude-cwd-", cwd)   # repertoire de travail vide dedie
 
 
 if __name__ == "__main__":

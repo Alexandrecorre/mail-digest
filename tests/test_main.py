@@ -74,6 +74,12 @@ class MainTest(unittest.TestCase):
         self.run_with(Briefing("Actus.", ""))
         self.assertEqual([k for k, _ in self.sent], ["text", "voice", "voice"])
 
+    def test_draft_sends_nothing(self):
+        fetch = self.run_with(Briefing("Actus.", "• Reste"), ["--draft"])
+        self.assertIn("since", fetch.call_args.kwargs)
+        self.assertEqual(self.sent, [])
+        self.assertFalse((self.state / "state.json").exists())
+
     def test_preview_sends_but_keeps_state(self):
         (self.state / "state.json").write_text('{"uidvalidity": 42, "last_uid": 1}')
         fetch = self.run_with(Briefing("Actus.", "• Reste"), ["--preview"])

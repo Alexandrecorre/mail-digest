@@ -73,6 +73,9 @@ class Config:
     claude_timeout: int
     claude_oauth_token: str
     voice_max_chars: int
+    profile: str
+    score_threshold: float
+    score_weights: tuple[float, float, float]  # pertinence, interet, positivite
     # Google Text-to-Speech
     tts_api_key: str
     tts_language: str
@@ -109,6 +112,13 @@ def load_config(parts=ALL_PARTS) -> Config:
         rate = float(_env("TTS_SPEAKING_RATE", "1.0"))
     except ValueError as exc:
         raise ConfigError("TTS_SPEAKING_RATE doit etre un nombre") from exc
+    try:
+        threshold = float(_env("DIGEST_SCORE_THRESHOLD", "5"))
+        weights = tuple(float(w) for w in _env("DIGEST_SCORE_WEIGHTS", "40,35,25").split(","))
+    except ValueError as exc:
+        raise ConfigError("DIGEST_SCORE_THRESHOLD / DIGEST_SCORE_WEIGHTS : nombres attendus") from exc
+    if len(weights) != 3 or min(weights) < 0 or sum(weights) <= 0:
+        raise ConfigError("DIGEST_SCORE_WEIGHTS : trois poids (pertinence,interet,positivite)")
     return Config(
         imap_host=env("IMAP_HOST"),
         imap_port=_env_int("IMAP_PORT", 993),
@@ -125,6 +135,9 @@ def load_config(parts=ALL_PARTS) -> Config:
         claude_timeout=_env_int("CLAUDE_TIMEOUT", 300),
         claude_oauth_token=_secret(secrets_dir, "claude_oauth_token", "claude" in parts),
         voice_max_chars=_env_int("DIGEST_VOICE_MAX_CHARS", 4000),
+        profile=_env("DIGEST_PROFILE", "un adulte vivant en France, à l'aise avec le numérique"),
+        score_threshold=threshold,
+        score_weights=weights,
         tts_api_key=_secret(secrets_dir, "google_tts_api_key", "tts" in parts),
         tts_language=_env("TTS_LANGUAGE", "fr-FR"),
         tts_voice=_env("TTS_VOICE", "fr-FR-Chirp3-HD-Charon"),
