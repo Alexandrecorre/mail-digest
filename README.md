@@ -3,10 +3,13 @@
 Chaque matin à 7 h (heure de Paris), un conteneur Docker sur **vps-outils** :
 
 1. lit **en lecture seule** les nouveaux mails d'une boîte dédiée (IMAP) ;
-2. les fait trier et résumer par **Claude** via l'abonnement (Claude Code, jeton `claude setup-token`) ;
-3. convertit le résumé des **newsletters** en voix avec **Google Cloud Text-to-Speech** (OGG/Opus) ;
-4. envoie sur **Discord** (bot existant Mayushii, en message privé) le **message vocal des
-   newsletters**, puis un **récapitulatif écrit de tous les autres mails** (à faire, alertes, pour info).
+2. **Claude** (abonnement, Claude Code, jeton `claude setup-token`) extrait et note tous les
+   sujets des newsletters, et récapitule les autres mails ;
+3. le script calcule le score de chaque sujet et écarte ceux sous le seuil ; Claude rédige la
+   synthèse des sujets retenus, convertie en voix par **Google Cloud Text-to-Speech** (OGG/Opus) ;
+4. envoie sur **Discord** (bot existant Mayushii, en message privé), dans cet ordre : le
+   **vocal des newsletters**, le **débrief des mails pertinents** (🔴 à faire, 🟠 alertes,
+   🔵 pour info), puis **tous les sujets avec leurs notes** (contrôle du calibrage).
 
 Déploiement, planification, supervision : rôle Ansible `mail-digest` du dépôt
 `infra-ansible` (voir la section « Exploitation » plus bas).
@@ -48,16 +51,19 @@ sont retirés du récapitulatif écrit.
   réussi du briefing. Si un matin échoue, ses mails sont repris le lendemain.
 - **Premier passage** (ou dossier recréé côté serveur) : les mails des dernières 24 h.
 - Au plus `DIGEST_MAX_MAILS` mails détaillés (les plus récents) ; les autres sont comptés.
-- Vocal : uniquement les éditions de newsletters, regroupées par thème. Aucune newsletter :
-  pas de vocal. Aucun autre mail : pas de récapitulatif écrit.
-- Réponse de Claude en deux parties séparées par un marqueur aléatoire ; format invalide = échec.
+- **Score** = moyenne pondérée, sur 10, de trois notes de Claude : pertinence (selon
+  `DIGEST_PROFILE`), intérêt, positivité. Calculé par le script, pas par le modèle. Les notes
+  varient d'environ 0,5 point d'un passage à l'autre.
+- Vocal : uniquement les sujets de newsletters au-dessus du seuil ; aucun sujet retenu = pas de vocal.
+- Débrief : ni mails de bienvenue, ni publicités, ni rappels de newsletters.
+- Deux appels à Claude (analyse, puis rédaction), tous deux sans outil. Réponse hors format = échec.
 - Envois en nombre (en-tête `List-Unsubscribe`) : lus jusqu'à `DIGEST_MAX_CHARS_PER_NEWSLETTER`.
 - Corps nettoyé : HTML → texte, liens réduits à leur domaine, citations et historique de
   conversation retirés, tronqué à `DIGEST_MAX_CHARS_PER_MAIL`.
 - Aucun nouveau mail : court message texte (sans appel à Claude), désactivable.
 - En cas d'échec : message Discord d'avertissement + code de sortie 1 (métriques/alertes).
 - Envoi Discord : en-tête, puis **vrai message vocal** (OGG/Opus + drapeau `IS_VOICE_MESSAGE`,
-  durée et forme d'onde calculées sans décoder l'audio), puis le récapitulatif écrit. Si Discord refuse le
+  durée et forme d'onde calculées sans décoder l'audio), puis le débrief et les scores. Si Discord refuse le
   format vocal, repli sur une pièce jointe audio.
 - Résumé > ~4500 octets : découpé en plusieurs messages vocaux (limite de l'API Google).
 
@@ -84,6 +90,9 @@ Variables d'environnement :
 | `DIGEST_MAX_MAILS` | 40 | mails détaillés au maximum |
 | `DIGEST_MAX_CHARS_PER_MAIL` | 3000 | caractères de corps transmis par mail |
 | `DIGEST_MAX_CHARS_PER_NEWSLETTER` | 20000 | idem pour les envois en nombre (newsletters) |
+| `DIGEST_PROFILE` | adulte en France, à l'aise avec le numérique | description du destinataire et de ses centres d'intérêt |
+| `DIGEST_SCORE_THRESHOLD` | 5 | score minimal (sur 10) pour entrer dans le vocal |
+| `DIGEST_SCORE_WEIGHTS` | `40,35,25` | poids de pertinence, intérêt, positivité |
 | `DIGEST_VOICE_MAX_CHARS` | 4000 | longueur maximale visée du vocal |
 | `DIGEST_FIRST_RUN_HOURS` | 24 | fenêtre du premier passage |
 | `DIGEST_SEND_WHEN_EMPTY` | `true` | prévenir quand il n'y a aucun mail |
@@ -95,6 +104,7 @@ Variables d'environnement :
 ```bash
 python -m digest                    # passage normal
 python -m digest --dry-run          # lit les mails, affiche le résumé ; n'envoie rien, état inchangé
+python -m digest --draft            # même fenêtre que --preview, affichage seul (relecture)
 python -m digest --preview          # essai complet sur Discord (mails depuis hier 0 h), état inchangé
 python -m digest --test-discord     # message texte de test
 python -m digest --test-voice "Bonjour"   # voix + Discord, sans mail ni Claude
